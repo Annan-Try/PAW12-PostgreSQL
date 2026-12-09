@@ -191,3 +191,53 @@ def hapus_item(item_id: int, db: Session = Depends(get_db)):
     db.delete(item)
     db.commit()
     return None
+
+# === Tugas 4: Fitur AI — Saran Kategori ===
+import os
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://api.subq.ai/v1")
+LLM_MODEL = os.environ.get("LLM_MODEL", "subq-savant-1.4")
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
+
+
+class JudulIn(BaseModel):
+    judul: str = Field(min_length=3, max_length=100)
+
+
+class SaranOut(BaseModel):
+    kategori: str
+
+
+@app.post("/saran-kategori", response_model=SaranOut)
+async def saran_kategori(data: JudulIn, db: Session = Depends(get_db)):
+    daftar = db.scalars(select(Kategori.nama).order_by(Kategori.id)).all()
+    prompt = (
+        "Kamu adalah pengklasifikasi resep masakan Nusantara. "
+        f"Pilih SATU kategori yang paling cocok untuk judul resep dari daftar ini: {daftar}. "
+        "Balas HANYA dengan nama kategorinya, tanpa tanda baca atau kata lain."
+    )
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            res = await client.post(
+                f"{LLM_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+                json={
+                    "model": LLM_MODEL,
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": data.judul},
+                    ],
+                },
+            )
+            res.raise_for_status()
+        jawaban = res.json()["choices"][0]["message"]["content"].strip()
+    except Exception:
+        raise HTTPException(status_code=502, detail="Layanan AI tidak dapat memberikan saran yang valid")
+    if jawaban not in daftar:
+        raise HTTPException(status_code=502, detail="Layanan AI tidak dapat memberikan saran yang valid")
+    return SaranOut(kategori=jawaban)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import useKoleksi from '../hooks/useKoleksi.js'
 import './Tambah.css'
@@ -18,6 +18,51 @@ export default function Tambah() {
   const daftarKategori = [...new Set(items.map((item) => item.kategori))].sort()
 
   const ubah = (e) => setForm({ ...form, [e.target.name]: e.target.value })
+
+const [saranMemuat, setSaranMemuat] = useState(false)
+const [saranGalat, setSaranGalat] = useState('')
+const [saranInfo, setSaranInfo] = useState('')
+const saranKontrolRef = useRef(null)
+
+const sarankan = async () => {
+  setSaranGalat('')
+  setSaranInfo('')
+  if (form.judul.trim().length < 3) {
+    setSaranGalat('Isi judul dulu (minimal 3 karakter) sebelum meminta saran.')
+    return
+  }
+  setSaranMemuat(true)
+  const kontrol = new AbortController()
+  saranKontrolRef.current = kontrol
+  try {
+    const res = await fetch('http://localhost:8000/saran-kategori', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ judul: form.judul.trim() }),
+      signal: kontrol.signal,
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => null)
+      throw new Error(typeof data?.detail === 'string' ? data.detail : `Saran gagal (status ${res.status}).`)
+    }
+    const data = await res.json()
+    setForm((lama) => ({ ...lama, kategori: data.kategori }))
+    setSaranInfo(`kategori "${data.kategori}" sudah terisi dari saran AI — masih bisa kamu ubah.`)
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      setSaranGalat('Permintaan saran dibatalkan.')
+    } else if (err instanceof TypeError) {
+      setSaranGalat('Tidak dapat terhubung ke server. Pastikan server FastAPI menyala.')
+    } else {
+      setSaranGalat(err.message)
+    }
+  } finally {
+    setSaranMemuat(false)
+    saranKontrolRef.current = null
+  }
+}
+
+const batalSaran = () => saranKontrolRef.current?.abort()
 
   const simpan = (e) => {
     e.preventDefault()
@@ -64,6 +109,23 @@ export default function Tambah() {
         ))}
       </select>
       {galatKategori && <p role="alert">{galatKategori}</p>}
+      <div>
+  <button type="button" onClick={sarankan} disabled={saranMemuat}>
+    {saranMemuat ? 'Menyarankan…' : 'Sarankan Kategori'}
+  </button>
+  {saranMemuat && (
+    <button type="button" onClick={batalSaran}>
+      Batal
+    </button>
+  )}
+</div>
+{saranMemuat && <p role="status">Sedang meminta saran AI… perkiraan beberapa detik.</p>}
+{saranInfo && (
+  <p>
+    <em>Dibuat AI</em> — {saranInfo}
+  </p>
+)}
+{saranGalat && <p role="alert">{saranGalat}</p>}
 
       <label htmlFor="waktuMasak">Waktu Masak</label>
       <input id="waktuMasak" name="waktuMasak" type="number" value={form.waktuMasak} onChange={ubah} placeholder="Contoh: 120" />
